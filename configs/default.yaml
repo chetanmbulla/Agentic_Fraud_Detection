@@ -1,0 +1,93 @@
+# Default configuration (recommended settings, approved by the user on 2026-12-07).
+# Every value marked "Assumption" is listed in docs/experimental_protocol.md and is varied
+# in the sensitivity analysis. Thresholds marked "from validation" are fitted on the
+# validation period only, never on the test period.
+
+experiment:
+  seeds: [0, 1, 2, 3, 4]
+  results_dir: results
+  # Hypothesis targets (Assumptions approved by the user)
+  h1_noninferiority_margin_prauc: 0.01
+  h2_latency_p95_ms: 10.0
+  alpha: 0.05
+
+datasets:
+  paysim:
+    path: data/raw/paysim/PS_20174392719_1491204439457_log.csv   # Kaggle ealaxi/paysim1 file name
+    time_unit_hours: 1.0          # column `step` = one hour
+    exclude_columns: [oldbalanceOrg, newbalanceOrig, oldbalanceDest, newbalanceDest, isFlaggedFraud]
+  ieee_cis:
+    transaction_path: data/raw/ieee_cis/train_transaction.csv
+    identity_path: data/raw/ieee_cis/train_identity.csv
+    time_unit_hours: 0.0002777777777777778   # TransactionDT is in seconds
+    max_v_columns: 60             # first V-columns by missing rate kept (memory limit; Assumption)
+
+split:
+  # Time-ordered split; no shuffling.
+  train: 0.6
+  validation: 0.2
+  test: 0.2
+  test_windows: 4                 # test period cut into 4 consecutive windows (drift analysis)
+  # Training-data negative downsampling (applied to TRAINING data only, never val/test).
+  train_max_rows: 1000000         # Assumption (2 CPU / 7 GB); all frauds kept
+
+features:
+  window_hours: 24.0              # sliding window for velocity features
+
+tuning:
+  # Equal budget: 6 configurations per model, selected on validation PR-AUC.
+  # Hyperparameters are selected once (seed 0); seeds 1-4 refit the selected configuration.
+  tune_on_seed: 0
+  bootstrap_resamples: 200
+  hgb:
+    learning_rate: [0.05, 0.1]
+    max_leaf_nodes: [15, 31, 63]
+    max_iter: 300
+  random_forest:
+    max_depth: [8, 16, null]
+    min_samples_leaf: [1, 10]
+    n_estimators: 100
+    max_samples: 0.25             # bootstrap share per tree (compute limit; same for all configs)
+  logistic_regression:
+    C: [0.001, 0.01, 0.1, 1.0, 10.0, 100.0]
+  isolation_forest:
+    n_estimators: [100, 200]
+    max_samples: [256, 1024, 4096]
+
+costs:
+  # All costs are multiples of the median TRAINING transaction amount (cost unit m),
+  # so that PaySim and IEEE-CIS are comparable. All are Assumptions.
+  review_cost: 0.25               # c_r: one analyst review
+  stepup_cost: 0.02               # c_s: customer friction of step-up authentication
+  fp_fixed_cost: 0.10             # c_0: fixed cost of blocking a legitimate payment
+  fp_amount_share: 0.05           # kappa: share of amount lost when a legitimate payment is blocked
+  stepup_stop_rate: 0.70          # rho: share of fraud stopped by step-up
+  analyst_accuracy: 0.95          # q
+
+governance:
+  budget_share_of_daily_volume: 0.005   # B = 0.5% of expected daily volume (Assumption A13)
+  dual_step: 0.01                 # eta, in cost units
+  k_min_healthy: 2
+  tau_u: 0.5                      # disagreement limit for autonomous block (Assumption)
+  tau_block_min_val_precision: 0.90     # tau_block from validation: lowest p with precision >= 0.90
+  tau_low_val_legit_quantile: 0.99      # tau_low from validation: 99th pct of p on legitimate txns
+  a_max_train_quantile: 0.99      # A_max: 99th pct of training amounts
+  drift_psi_threshold: 0.20       # delta (Assumption; common practitioner value)
+  drift_bins: 10
+  drift_recompute_every: 0.1      # recompute PSI every 10% of a daily window
+  restricted_tau_low_factor: 0.5  # in restricted mode tau_low is halved
+  rules_enabled: [R1, R2, R3, R4, R5, R6, R7]
+
+faults:
+  rates: [0.05, 0.10, 0.20, 0.30]
+  modes: [inverted, stuck_low, stuck_high, noisy, malformed]
+  noise_sd: 0.3
+  target_agents: [supervised, anomaly, rule]
+  max_stream_rows: 200000         # fault runs use the first N test transactions (compute limit)
+
+latency:
+  n_transactions: 2000            # single-transaction path timed on this many test rows
+  warmup: 100
+
+llm_narrative:
+  enabled: false                  # optional agent; not run in this study (Not Measured)
